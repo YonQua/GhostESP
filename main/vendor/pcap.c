@@ -557,6 +557,28 @@ static int pcap_rotate_scan(const char *dir_path, pcap_rotate_entry_t *out,
   return count;
 }
 
+/* Captures listed in CONFIG_PCAP_STREAM_ONLY_TYPES (comma-separated base
+ * names, e.g. "rawscan,probescan") never create a file: they are streamed
+ * over the serial port only. These are short probe captures that a host
+ * issues many times an hour; writing each one to the few-MB onboard storage
+ * filled it with useless rawscan_N.pcap files. */
+static bool pcap_is_stream_only(const char *base_name) {
+#ifdef CONFIG_PCAP_STREAM_ONLY_TYPES
+  if (!base_name || !*base_name) return false;
+  const char *list = CONFIG_PCAP_STREAM_ONLY_TYPES;
+  size_t bl = strlen(base_name);
+  const char *p = list;
+  while (*p) {
+    while (*p == ' ' || *p == ',') p++;
+    const char *start = p;
+    while (*p && *p != ',' && *p != ' ') p++;
+    size_t len = (size_t)(p - start);
+    if (len == bl && strncmp(start, base_name, len) == 0) return true;
+  }
+#endif
+  return false;
+}
+
 /* Return the array position of the oldest entry (lowest index; ties broken by
  * name so the choice is deterministic), or -1 when none. */
 static int pcap_rotate_oldest(const pcap_rotate_entry_t *entries, int count) {
@@ -675,7 +697,7 @@ esp_err_t pcap_file_open_in_dir(const char *base_file_name,
   s_capture_stats.started_us = (uint64_t)start_tv.tv_sec * 1000000ULL +
                                (uint64_t)start_tv.tv_usec;
 
-  if (sd_card_exists(pcap_dir_path)) {
+  if (sd_card_exists(pcap_dir_path) && !pcap_is_stream_only(pcap_base_name)) {
     /* Make room before creating the next capture: on the small onboard flash
      * storage the oldest pcaps are rotated out instead of letting the write
      * fail halfway through a capture. */

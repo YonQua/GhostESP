@@ -15,6 +15,7 @@
 #include "sdkconfig.h"
 #include "vendor/pcap.h"
 #include <dirent.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -222,7 +223,8 @@ void handle_capture_scan(int argc, char **argv) {
         ;
 
     bool channel_flag_ignored_by_mode =
-        strcmp(capturetype, "-list") == 0 || strcmp(capturetype, "-export") == 0;
+        strcmp(capturetype, "-list") == 0 || strcmp(capturetype, "-export") == 0 ||
+        strcmp(capturetype, "-remove") == 0;
 
     if (fixed_channel_set && wifi_channel_lock_mode) {
         if (!wifi_channels_is_monitor_channel((uint8_t)parsed_fixed_channel)) {
@@ -270,6 +272,26 @@ void handle_capture_scan(int argc, char **argv) {
             }
         }
         handle_capture_export(argv[2]);
+        return;
+    }
+
+    if (strcmp(capturetype, "-remove") == 0) {
+        if (argc != 3) {
+            glog("Usage: capture -remove <pcap-file>\n");
+            return;
+        }
+        char path[MAX_FILE_NAME_LENGTH];
+        capture_resolve_pcap_path(argv[2], path, sizeof(path));
+        /* Only allow deleting inside the capture directories. */
+        if (strncmp(path, "/mnt/ghostesp/pcaps/", 20) != 0) {
+            glog("Error: can only remove files from /mnt/ghostesp/pcaps/\n");
+            return;
+        }
+        if (remove(path) != 0) {
+            glog("Error: could not remove %s (errno %d)\n", path, errno);
+            return;
+        }
+        glog("Removed %s\n", path);
         return;
     }
 
@@ -531,6 +553,7 @@ void handle_capture_scan(int argc, char **argv) {
         strcmp(capturetype, "-wps") != 0 &&
         strcmp(capturetype, "-list") != 0 &&
         strcmp(capturetype, "-export") != 0 &&
+        strcmp(capturetype, "-remove") != 0 &&
         strcmp(capturetype, "-wireshark") != 0 &&
         strcmp(capturetype, "-stop") != 0
 #if !defined(CONFIG_IDF_TARGET_ESP32S2) && !defined(GHOSTESP_NO_NATIVE_BLE)

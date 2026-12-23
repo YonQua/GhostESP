@@ -946,6 +946,15 @@ menu "Ghost ESP Options"
                 Rotation stops when only this many capture files remain, even
                 if the free-space floor has not been reached.
 
+        config PCAP_STREAM_ONLY_TYPES
+            string "Capture base names that stream over serial only (no file)"
+            depends on SD_FALLBACK_VIRTUAL_STORAGE
+            default "rawscan,probescan"
+            help
+                Comma-separated pcap_file_open base names that must never create
+                a file on the onboard storage. Use for short probe captures a
+                host issues repeatedly; they are still streamed over UART.
+
         config HAS_DRV2605_HAPTICS
             bool "Enable DRV2605 Haptics"
             default y if IS_S3TWATCH

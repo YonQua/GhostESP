@@ -640,6 +640,7 @@ void handle_help(int argc, char **argv) {
         glog("        -list      : Browse saved PCAPs with +/- hc22000 markers\n");
         glog("        -export    : Export PCAP to hc22000 (PMKID + M2/M3)\n");
         glog("                    Usage: capture -export <pcap-file>\n");
+        glog("                    Usage: capture -remove <pcap-file>\n");
         glog("        -wireshark : Stream raw PCAP to USB/UART for Wireshark\n");
         glog("                    Usage: capture -wireshark [-c <channel>|-channel <channel>]\n");
         glog("                    -channel <n>: Lock to a target/country-valid channel\n");
