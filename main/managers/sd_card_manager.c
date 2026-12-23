@@ -670,6 +670,22 @@ static esp_err_t mount_virtual_storage(void) {
     return ESP_OK;
 }
 
+/* Try the flash 'storage' partition after an SD mount failure. Returns ESP_OK
+ * (and leaves /mnt mounted + dirs created) when the fallback succeeded. */
+#if defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
+static esp_err_t sd_card_try_virtual_storage_fallback(void) {
+  printf("Falling back to onboard flash storage...\n");
+  esp_err_t r = mount_virtual_storage();
+  if (r != ESP_OK) {
+    ESP_LOGW(TAG, "Virtual storage fallback failed (%s)", esp_err_to_name(r));
+    return r;
+  }
+  sd_card_manager.is_initialized = true;
+  sd_card_setup_directory_structure();
+  return ESP_OK;
+}
+#endif
+
 static void unmount_virtual_storage(void) {
     if (!s_virtual_storage_mounted) {
         return;
@@ -875,6 +891,9 @@ esp_err_t sd_card_init(void) {
       s_crowpanel_sd_power = NULL;
     }
 #endif
+#if defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
+    if (sd_card_try_virtual_storage_fallback() == ESP_OK) return ESP_OK;
+#endif
     toast_show("SD mount failed", TOAST_ERROR);
     return ret;
   }
@@ -930,6 +949,9 @@ esp_err_t sd_card_init(void) {
              esp_err_to_name(ret));
     }
     sd_card_manager.card = NULL;
+#if defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
+    if (sd_card_try_virtual_storage_fallback() == ESP_OK) return ESP_OK;
+#endif
     toast_show("SD mount failed", TOAST_ERROR);
     return ret;
   }
@@ -1280,6 +1302,9 @@ esp_err_t sd_card_init(void) {
       display_spi_resume_after_sd();
     }
     sd_card_manager.card = NULL;
+#if defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
+    if (sd_card_try_virtual_storage_fallback() == ESP_OK) return ESP_OK;
+#endif
     toast_show("SD mount failed", TOAST_ERROR);
     return ret;
   }
@@ -1311,14 +1336,7 @@ esp_err_t sd_card_init(void) {
 #if defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
       // No usable SD card: fall back to the flash 'storage' partition so
       // captures and the file browser keep working without a card.
-      printf("Falling back to onboard flash storage...\n");
-      ret = mount_virtual_storage();
-      if (ret == ESP_OK) {
-          sd_card_manager.is_initialized = true;
-          sd_card_setup_directory_structure();
-          return ESP_OK;
-      }
-      ESP_LOGW(TAG, "Virtual storage fallback failed (%s)", esp_err_to_name(ret));
+      if (sd_card_try_virtual_storage_fallback() == ESP_OK) return ESP_OK;
 #endif
       toast_show("SD mount failed", TOAST_ERROR);
       return ret;
