@@ -927,6 +927,25 @@ menu "Ghost ESP Options"
                 partition table must contain a 'storage' data/fat partition
                 (see partitions_16mb_c5_factory.csv).
 
+        config PCAP_ROTATE_MIN_FREE_KB
+            int "Minimum free space (KB) before rotating old pcaps"
+            depends on SD_FALLBACK_VIRTUAL_STORAGE
+            range 256 8192
+            default 1024
+            help
+                Before a new capture file is created, old *.pcap files in the
+                capture directory are deleted (oldest first) until at least
+                this much space is free on /mnt.
+
+        config PCAP_ROTATE_KEEP_MIN
+            int "Minimum number of pcaps to keep when rotating"
+            depends on SD_FALLBACK_VIRTUAL_STORAGE
+            range 1 64
+            default 5
+            help
+                Rotation stops when only this many capture files remain, even
+                if the free-space floor has not been reached.
+
         config HAS_DRV2605_HAPTICS
             bool "Enable DRV2605 Haptics"
             default y if IS_S3TWATCH

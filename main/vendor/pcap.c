@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <stdlib.h>
 #include <stdbool.h>
 
@@ -486,6 +487,132 @@ static void get_next_pcap_file_name(char *file_name_buffer,
   }
 }
 
+/* -------------------------------------------------------------------------- */
+/* Onboard-storage rotation.                                                 */
+/* --------------------------------------------------------------------------
+
+   With the flash 'storage' partition mounted at /mnt (no SD card) the pcaps
+   directory is only a few MB. Captures used to be written with next-index
+   names until fwrite failed with no warning and no space left. Before a new
+   capture file is created, make room: delete the oldest *.pcap in the same
+   directory (lowest _<n> suffix) until either the free-space floor is met or
+   only PCAP_ROTATE_KEEP_MIN files remain. The floor only applies when the
+   filesystem reports its size; a card that does not is left alone. */
+
+#ifndef CONFIG_PCAP_ROTATE_MIN_FREE_KB
+#define CONFIG_PCAP_ROTATE_MIN_FREE_KB 1024
+#endif
+#ifndef CONFIG_PCAP_ROTATE_KEEP_MIN
+#define CONFIG_PCAP_ROTATE_KEEP_MIN 5
+#endif
+
+typedef struct {
+  char name[MAX_FILE_NAME_LENGTH];
+  int index;
+  uint32_t size;
+} pcap_rotate_entry_t;
+
+/* Join "<dir>/<name>" into a fixed buffer without tripping the compiler's
+ * truncation analysis: each half is copied separately and clipped. */
+static void pcap_rotate_join(char *out, size_t out_len, const char *dir,
+                             const char *name) {
+  size_t o = 0;
+  for (size_t i = 0; dir[i] != '\0' && o + 1 < out_len; i++) out[o++] = dir[i];
+  if (o + 1 < out_len) out[o++] = '/';
+  for (size_t i = 0; name[i] != '\0' && o + 1 < out_len; i++) out[o++] = name[i];
+  out[o] = '\0';
+}
+
+/* Collect *.pcap entries from dir_path with their _<n> index (-1 when the
+ * name has no such suffix). Returns the number of entries stored. */
+static int pcap_rotate_scan(const char *dir_path, pcap_rotate_entry_t *out,
+                            int max_entries) {
+  DIR *dir = opendir(dir_path);
+  if (!dir) return 0;
+  int count = 0;
+  struct dirent *entry;
+  const size_t ext_len = 5; /* ".pcap" */
+  while ((entry = readdir(dir)) != NULL && count < max_entries) {
+    const char *name = entry->d_name;
+    size_t len = strlen(name);
+    if (len <= ext_len || strcmp(name + len - ext_len, ".pcap") != 0) continue;
+    int index = -1;
+    /* Find the last '_' and parse the number between it and the extension. */
+    const char *underscore = strrchr(name, '_');
+    if (underscore) {
+      char *end = NULL;
+      long parsed = strtol(underscore + 1, &end, 10);
+      if (end == name + len - ext_len) index = (int)parsed;
+    }
+    strncpy(out[count].name, name, MAX_FILE_NAME_LENGTH - 1);
+    out[count].name[MAX_FILE_NAME_LENGTH - 1] = '\0';
+    out[count].index = index;
+    char full[MAX_FILE_NAME_LENGTH + 8];
+    pcap_rotate_join(full, sizeof(full), dir_path, name);
+    struct stat st;
+    out[count].size = (stat(full, &st) == 0) ? (uint32_t)st.st_size : 0U;
+    count++;
+  }
+  closedir(dir);
+  return count;
+}
+
+/* Return the array position of the oldest entry (lowest index; ties broken by
+ * name so the choice is deterministic), or -1 when none. */
+static int pcap_rotate_oldest(const pcap_rotate_entry_t *entries, int count) {
+  int best = -1;
+  for (int i = 0; i < count; i++) {
+    if (entries[i].index < 0) continue;
+    if (best == -1 || entries[i].index < entries[best].index ||
+        (entries[i].index == entries[best].index &&
+                   strcmp(entries[i].name, entries[best].name) < 0)) {
+      best = i;
+    }
+  }
+  return best;
+}
+
+static bool pcap_rotate_free_bytes(const char *dir_path, uint64_t *free_out) {
+  /* esp_vfs_fat_info needs the mount point; use /mnt (the only one we mount). */
+  uint64_t total = 0, free_bytes = 0;
+  if (esp_vfs_fat_info("/mnt", &total, &free_bytes) != ESP_OK || total == 0) {
+    return false;
+  }
+  (void)dir_path;
+  *free_out = free_bytes;
+  return true;
+}
+
+/* Make room for a new capture in dir_path. Returns the number of files removed. */
+static int pcap_rotate_make_room(const char *dir_path) {
+  uint64_t free_bytes = 0;
+  if (!pcap_rotate_free_bytes(dir_path, &free_bytes)) return 0;
+  const uint64_t floor_bytes = (uint64_t)CONFIG_PCAP_ROTATE_MIN_FREE_KB * 1024ULL;
+  if (free_bytes >= floor_bytes) return 0;
+
+  int removed = 0;
+  for (int guard = 0; guard < 64; guard++) {
+    pcap_rotate_entry_t entries[32];
+    int count = pcap_rotate_scan(dir_path, entries, 32);
+    if (count <= CONFIG_PCAP_ROTATE_KEEP_MIN) break;
+    int oldest = pcap_rotate_oldest(entries, count);
+    if (oldest < 0) break;
+    char full[MAX_FILE_NAME_LENGTH + 8];
+    pcap_rotate_join(full, sizeof(full), dir_path, entries[oldest].name);
+    if (remove(full) != 0) {
+      ESP_LOGW(PCAP_TAG, "rotation: could not remove %s (errno %d)", full, errno);
+      break;
+    }
+    removed++;
+    ESP_LOGW(PCAP_TAG, "storage low (%llu KB free): removed %s (%lu bytes)",
+             (unsigned long long)(free_bytes / 1024ULL), entries[oldest].name,
+             (unsigned long)entries[oldest].size);
+    if (!pcap_rotate_free_bytes(dir_path, &free_bytes)) break;
+    if (free_bytes >= floor_bytes) break;
+  }
+  return removed;
+}
+
 esp_err_t pcap_file_open(const char *base_file_name,
                          pcap_capture_type_t capture_type) {
   return pcap_file_open_in_dir(base_file_name, SD_DIR_PCAPS,
@@ -549,6 +676,10 @@ esp_err_t pcap_file_open_in_dir(const char *base_file_name,
                                (uint64_t)start_tv.tv_usec;
 
   if (sd_card_exists(pcap_dir_path)) {
+    /* Make room before creating the next capture: on the small onboard flash
+     * storage the oldest pcaps are rotated out instead of letting the write
+     * fail halfway through a capture. */
+    pcap_rotate_make_room(pcap_dir_path);
     get_next_pcap_file_name(file_name, pcap_dir_path, pcap_base_name);
     pcap_file = fopen(file_name, "wb");
     if (!pcap_file) {

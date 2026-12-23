@@ -4242,15 +4242,30 @@ static void apply_selected_ap_capture_channel_plan(wifi_promiscuous_cb_t_t callb
     else if (callback == wifi_pwn_scan_callback) cap_name = "PWN";
     else if (callback == wifi_wps_detection_callback) cap_name = "WPS";
 
-    if (selected_ap_count <= 0 || selected_aps == NULL) {
+    /* Channel locking and the EAPOL filter below read the multi-select list
+     * (selected_aps), but `select -a <n>` writes the single selected_ap and
+     * the scan teardown frees selected_aps. After scanap + select, every
+     * capture therefore reported "no AP selected" and hopped all channels.
+     * Fall back to the single selection so `select -a` alone is enough. Work
+     * on local copies: selected_aps is a heap pointer owned by ap_scan and
+     * freed elsewhere, so it must never point at static storage. */
+    wifi_ap_record_t single_sel;
+    const wifi_ap_record_t *lock_aps = selected_aps;
+    int lock_count = selected_ap_count;
+    if ((lock_count <= 0 || lock_aps == NULL) && ap_scan_get_selection(&single_sel)) {
+        lock_aps = &single_sel;
+        lock_count = 1;
+    }
+
+    if (lock_count <= 0 || lock_aps == NULL) {
         printf("%s: no AP selected, channel hopping disabled\n", cap_name);
         return;
     }
 
     uint8_t unique_channels[50] = {0};
     int unique_count = 0;
-    for (int i = 0; i < selected_ap_count && unique_count < (int)(sizeof(unique_channels) / sizeof(unique_channels[0])); i++) {
-        uint8_t channel = selected_aps[i].primary;
+    for (int i = 0; i < lock_count && unique_count < (int)(sizeof(unique_channels) / sizeof(unique_channels[0])); i++) {
+        uint8_t channel = lock_aps[i].primary;
         if (!wifi_channels_is_monitor_channel(channel)) {
             continue;
         }

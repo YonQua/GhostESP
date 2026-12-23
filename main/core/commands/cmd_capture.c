@@ -10,6 +10,7 @@
 #include "managers/status_display_manager.h"
 #include "managers/wifi_manager.h"
 #include "scans/wifi/wifi_channels.h"
+#include "scans/wifi/ap_scan.h"
 #include "managers/zigbee_manager.h"
 #include "sdkconfig.h"
 #include "vendor/pcap.h"
@@ -60,6 +61,40 @@ static void capture_resolve_pcap_path(const char *arg, char *out, size_t out_len
     } else {
         snprintf(out, out_len, "/mnt/ghostesp/pcaps/%s", arg);
     }
+}
+
+/* Build a capture file base name from the selected AP so handshakes from
+ * different networks do not land in files called eapolscan_0/1/2.pcap.
+ * Format: <safe ssid>-<last 4 of BSSID>. Falls back to type_name when no AP
+ * is selected or the SSID is empty/hidden. Safe chars: A-Z a-z 0-9 - _ ; the
+ * SSID is cut to 24 chars so the result fits MAX_FILE_NAME_LENGTH with the
+ * directory and the _<n>.pcap suffix. */
+static void capture_base_name_for_ap(const char *type_name, char *out, size_t out_len) {
+    wifi_ap_record_t ap;
+    if (!out || out_len == 0) return;
+    if (!ap_scan_get_selection(&ap) || ap.ssid[0] == '\0') {
+        snprintf(out, out_len, "%s", type_name);
+        return;
+    }
+    char safe[25];
+    size_t o = 0;
+    for (size_t i = 0; i < 24 && ap.ssid[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)ap.ssid[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            safe[o++] = (char)c;
+        } else {
+            safe[o++] = '_';
+        }
+    }
+    /* trim trailing '_' left by a stripped space etc. */
+    while (o > 0 && safe[o - 1] == '_') o--;
+    safe[o] = '\0';
+    if (o == 0) {
+        snprintf(out, out_len, "%s", type_name);
+        return;
+    }
+    snprintf(out, out_len, "%s-%02x%02x", safe, ap.bssid[4], ap.bssid[5]);
 }
 
 static int capture_list_dir(const char *dir_path) {
@@ -260,7 +295,9 @@ void handle_capture_scan(int argc, char **argv) {
 
     if (strcmp(capturetype, "-probe") == 0) {
         glog("Starting probe request\npacket capture...\n");
-        int err = pcap_file_open("probescan", PCAP_CAPTURE_WIFI);
+        char pcap_base[MAX_FILE_NAME_LENGTH];
+        capture_base_name_for_ap("probescan", pcap_base, sizeof(pcap_base));
+        int err = pcap_file_open(pcap_base, PCAP_CAPTURE_WIFI);
 
         if (err != ESP_OK) {
             glog("Error: pcap failed to open\n");
@@ -273,7 +310,9 @@ void handle_capture_scan(int argc, char **argv) {
     }
 
     if (strcmp(capturetype, "-deauth") == 0) {
-        int err = pcap_file_open("deauthscan", PCAP_CAPTURE_WIFI);
+        char pcap_base[MAX_FILE_NAME_LENGTH];
+        capture_base_name_for_ap("deauthscan", pcap_base, sizeof(pcap_base));
+        int err = pcap_file_open(pcap_base, PCAP_CAPTURE_WIFI);
 
         if (err != ESP_OK) {
             glog("Error: pcap failed to open\n");
@@ -287,7 +326,9 @@ void handle_capture_scan(int argc, char **argv) {
 
     if (strcmp(capturetype, "-beacon") == 0) {
         glog("Starting beacon\npacket capture...\n");
-        int err = pcap_file_open("beaconscan", PCAP_CAPTURE_WIFI);
+        char pcap_base[MAX_FILE_NAME_LENGTH];
+        capture_base_name_for_ap("beaconscan", pcap_base, sizeof(pcap_base));
+        int err = pcap_file_open(pcap_base, PCAP_CAPTURE_WIFI);
 
         if (err != ESP_OK) {
             glog("Error: pcap failed to open\n");
@@ -301,7 +342,9 @@ void handle_capture_scan(int argc, char **argv) {
 
     if (strcmp(capturetype, "-raw") == 0) {
         glog("Starting raw\npacket capture...\n");
-        int err = pcap_file_open("rawscan", PCAP_CAPTURE_WIFI);
+        char pcap_base[MAX_FILE_NAME_LENGTH];
+        capture_base_name_for_ap("rawscan", pcap_base, sizeof(pcap_base));
+        int err = pcap_file_open(pcap_base, PCAP_CAPTURE_WIFI);
 
         if (err != ESP_OK) {
             glog("Error: pcap failed to open\n");
@@ -349,7 +392,9 @@ void handle_capture_scan(int argc, char **argv) {
 
     if (strcmp(capturetype, "-eapol") == 0) {
         glog("Starting EAPOL\npacket capture...\n");
-        int err = pcap_file_open("eapolscan", PCAP_CAPTURE_WIFI);
+        char pcap_base[MAX_FILE_NAME_LENGTH];
+        capture_base_name_for_ap("eapolscan", pcap_base, sizeof(pcap_base));
+        int err = pcap_file_open(pcap_base, PCAP_CAPTURE_WIFI);
 
         if (err != ESP_OK) {
             glog("Error: pcap failed to open\n");
