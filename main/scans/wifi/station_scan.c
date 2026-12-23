@@ -153,6 +153,46 @@ static bool extract_station_for_bssid(const wifi_ieee80211_hdr_t *hdr,
     return true;
 }
 
+/*
+ * Derive (BSSID, station) directly from an infrastructure data frame without
+ * consulting the scanned-AP list. The station scan used to drop every frame
+ * whose BSSID was not in scanned_aps[], but the list is freed by the scan
+ * teardown that runs right before scansta (and by stopscan), so the scan saw
+ * zero stations even on a busy network. Data frames carry the AP and the
+ * station in the header, so use them.
+ */
+static bool extract_station_from_data_frame(const wifi_ieee80211_hdr_t *hdr,
+                                             bool to_ds,
+                                             bool from_ds,
+                                             const uint8_t **ap_out,
+                                             const uint8_t **station_out) {
+    const uint8_t *ap = NULL;
+    const uint8_t *sta = NULL;
+
+    if (to_ds && !from_ds) {
+        ap = hdr->addr1;
+        sta = hdr->addr2;
+    } else if (!to_ds && from_ds) {
+        ap = hdr->addr2;
+        sta = hdr->addr1;
+    } else if (to_ds && from_ds) {
+        /* WDS / 4-address frames: addr1 = RA, addr2 = TA, addr3 = DA, addr4 = SA.
+         * Not enough information to decide which side is the AP; skip. */
+        return false;
+    } else {
+        /* IBSS / ad-hoc: addr3 is the BSS; either side could be the peer. */
+        return false;
+    }
+
+    if (ap == NULL || sta == NULL) return false;
+    if (IS_BROADCAST_OR_MULTICAST(ap) || IS_BROADCAST_OR_MULTICAST(sta)) return false;
+    if (memcmp(ap, sta, 6) == 0) return false;
+
+    *ap_out = ap;
+    *station_out = sta;
+    return true;
+}
+
 // ============================================================================
 // Reusable Helper Functions
 // ============================================================================
@@ -526,8 +566,30 @@ void wifi_stations_sniffer_callback(void *buf, wifi_promiscuous_pkt_type_t type)
         }
     }
 
+    // If no known AP BSSID found, fall back to the data-frame header. Data
+    // frames are self-describing (To DS / From DS give both the AP and the
+    // station); only management frames genuinely need the AP list to tell an
+    // AP from a peer. Keep matched_ap_index at -1 so the SSID lookup below
+    // resolves from the BSSID when possible instead of an array index.
+    if (matched_ap_index == -1 && frame_type == IEEE80211_TYPE_DATA) {
+        const uint8_t *hdr_ap = NULL;
+        const uint8_t *hdr_sta = NULL;
+        if (extract_station_from_data_frame(hdr, to_ds, from_ds, &hdr_ap, &hdr_sta)) {
+            station_mac = hdr_sta;
+            ap_bssid = hdr_ap;
+            // See whether this BSSID is in the list after all (an earlier frame
+            // may have matched a different AP first); lets us keep the SSID.
+            for (int i = 0; i < ap_count; i++) {
+                if (memcmp(scanned_aps[i].bssid, ap_bssid, 6) == 0) {
+                    matched_ap_index = i;
+                    break;
+                }
+            }
+        }
+    }
+
     // If no known AP BSSID found, ignore
-    if (matched_ap_index == -1) {
+    if (ap_bssid == NULL) {
         return;
     }
 
@@ -538,9 +600,12 @@ void wifi_stations_sniffer_callback(void *buf, wifi_promiscuous_pkt_type_t type)
 
     // Check if this station/AP pair has already been seen
     if (!station_exists(station_mac, ap_bssid)) {
-        // Get the SSID of the matched AP
-        char ssid_str[33];
-        sanitize_ssid(scanned_aps[matched_ap_index].ssid, ssid_str, sizeof(ssid_str));
+        // Get the SSID of the matched AP (unknown when the BSSID is not in the
+        // scanned list; the station is still valid and will be labelled by MAC)
+        char ssid_str[33] = "(Unknown AP)";
+        if (matched_ap_index >= 0 && matched_ap_index < ap_count) {
+            sanitize_ssid(scanned_aps[matched_ap_index].ssid, ssid_str, sizeof(ssid_str));
+        }
         
         // Log the new station using the helper
         log_station_info(-1, station_mac, ap_bssid, ssid_str, "New Station:\n");

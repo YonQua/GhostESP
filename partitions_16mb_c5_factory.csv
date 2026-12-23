@@ -1,0 +1,11 @@
+# 16MB-flash factory partition table for ESP32-C5 (single app, no OTA).
+#
+# Same layout as the 4MB factory table (nvs / app0 / coredump) with the app
+# slot widened and a 12MB FAT "storage" partition added for onboard captures
+# when no SD card is present. Mounted at /mnt by sd_card_manager when the SD
+# card is absent, so pcap export and the WebUI file browser work without a card.
+
+nvs,        data, nvs,      0x9000,   0x7000,
+app0,       app,  factory, 0x10000,  0x3E0000,
+coredump,   data, coredump,0x3F0000, 0x10000,
+storage,    data, fat,     0x400000, 0xC00000,

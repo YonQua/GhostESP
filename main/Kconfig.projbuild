@@ -916,6 +916,17 @@ menu "Ghost ESP Options"
                 S3TWatch, it has no SD card slot, so the build carves out a
                 flash 'storage' partition mounted as virtual storage at /mnt.
 
+        config SD_FALLBACK_VIRTUAL_STORAGE
+            bool "Mount flash 'storage' partition when no SD card is present"
+            default n
+            depends on USING_SPI || USING_MMC || USING_MMC_1_BIT
+            help
+                When the SD card cannot be mounted (no card, or the board has no
+                slot), mount the flash 'storage' FAT partition at /mnt instead
+                so captures, pcaps and the WebUI file browser still work. The
+                partition table must contain a 'storage' data/fat partition
+                (see partitions_16mb_c5_factory.csv).
+
         config HAS_DRV2605_HAPTICS
             bool "Enable DRV2605 Haptics"
             default y if IS_S3TWATCH

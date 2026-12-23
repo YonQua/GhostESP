@@ -164,6 +164,7 @@ struct dns_server_handle {
     bool started;
     TaskHandle_t task;
     int num_of_entries;
+    int portal_sock;  // [patched] active portal DNS socket, closed on stop
 
     bool sinkhole_mode;
     bool use_psram_path;
@@ -1163,6 +1164,7 @@ static void __attribute__((noinline)) dns_portal_run(dns_server_handle_t handle)
             ESP_LOGE(TAG, "Unable to create socket: errno %d", errno);
             break;
         }
+        handle->portal_sock = sock;
 
         int err = bind(sock, (struct sockaddr *)&dest_addr,
                        sizeof(dest_addr));
@@ -1238,6 +1240,7 @@ static void __attribute__((noinline)) dns_portal_run(dns_server_handle_t handle)
             shutdown(sock, 0);
             close(sock);
         }
+        handle->portal_sock = -1;
     }
 }
 
@@ -1545,6 +1548,7 @@ dns_server_handle_t start_dns_server(dns_server_config_t *config) {
                         "Failed to allocate dns server handle");
 
     handle->started = true;
+    handle->portal_sock = -1;
     handle->sinkhole_mode = false;
     handle->num_of_entries = config->num_of_entries;
     memcpy(handle->entry, config->item,
@@ -1699,6 +1703,10 @@ void stop_dns_server(dns_server_handle_t handle) {
     } else {
         vTaskDelay(pdMS_TO_TICKS(100));
         if (handle->task) vTaskDelete(handle->task);
+        if (handle->portal_sock >= 0) {
+            close(handle->portal_sock);
+            handle->portal_sock = -1;
+        }
         free(handle);
     }
 }

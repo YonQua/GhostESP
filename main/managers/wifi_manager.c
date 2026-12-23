@@ -1451,7 +1451,7 @@ esp_err_t portal_handler(httpd_req_t *req) {
     if (html_buffer != NULL && html_buffer_size > 0) {
         ESP_LOGD(TAG, "Using buffered HTML (size: %zu bytes)", html_buffer_size);
         httpd_resp_set_type(req, "text/html");
-        httpd_resp_set_hdr(req, "Transfer-Encoding", "chunked"); // Set chunked response
+        // [patched] chunked header is added by httpd_resp_send_chunk(); setting it here duplicates it // Set chunked response
         httpd_resp_send_chunk(req, html_buffer, html_buffer_size);
         httpd_resp_send_chunk(req, CAPTURE_JS_SNIPPET, strlen(CAPTURE_JS_SNIPPET));
         httpd_resp_send_chunk(req, NULL, 0);
@@ -1464,7 +1464,7 @@ esp_err_t portal_handler(httpd_req_t *req) {
     if (portal_file_cache != NULL && portal_file_cache_size > 0) {
         ESP_LOGD(TAG, "Using pre-loaded portal file cache (%zu bytes)", portal_file_cache_size);
         httpd_resp_set_type(req, "text/html");
-        httpd_resp_set_hdr(req, "Transfer-Encoding", "chunked");
+        // [patched] chunked header is added by httpd_resp_send_chunk(); setting it here duplicates it
         httpd_resp_send_chunk(req, portal_file_cache, portal_file_cache_size);
         httpd_resp_send_chunk(req, CAPTURE_JS_SNIPPET, strlen(CAPTURE_JS_SNIPPET));
         httpd_resp_send_chunk(req, NULL, 0);
@@ -1475,7 +1475,7 @@ esp_err_t portal_handler(httpd_req_t *req) {
     // Check if we should serve the default embedded portal
     if (strcmp(PORTALURL, "INTERNAL_DEFAULT_PORTAL") == 0) {
         httpd_resp_set_type(req, "text/html");
-        httpd_resp_set_hdr(req, "Transfer-Encoding", "chunked");
+        // [patched] chunked header is added by httpd_resp_send_chunk(); setting it here duplicates it
         httpd_resp_send_chunk(req, default_portal_html, strlen(default_portal_html));
         httpd_resp_send_chunk(req, CAPTURE_JS_SNIPPET, strlen(CAPTURE_JS_SNIPPET));
         httpd_resp_send_chunk(req, NULL, 0);

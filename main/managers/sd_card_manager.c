@@ -625,7 +625,7 @@ void sd_card_get_cached_stats(sd_card_cached_stats_t *out) {
     }
 }
 
-#if defined(CONFIG_IS_S3TWATCH) || defined(CONFIG_IS_ATOMS3R)
+#if defined(CONFIG_IS_S3TWATCH) || defined(CONFIG_IS_ATOMS3R) || defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
 static wl_handle_t s_wl_handle = WL_INVALID_HANDLE;
 static bool s_virtual_storage_mounted = false;
 
@@ -1308,8 +1308,19 @@ esp_err_t sd_card_init(void) {
       // Restore backup config if init failed with loaded pins
       sd_card_manager = backup_config;
       printf("SD Card init failed with loaded pins. Check configuration.\n");
+#if defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
+      // No usable SD card: fall back to the flash 'storage' partition so
+      // captures and the file browser keep working without a card.
+      printf("Falling back to onboard flash storage...\n");
+      ret = mount_virtual_storage();
+      if (ret == ESP_OK) {
+          sd_card_manager.is_initialized = true;
+          sd_card_setup_directory_structure();
+          return ESP_OK;
+      }
+      ESP_LOGW(TAG, "Virtual storage fallback failed (%s)", esp_err_to_name(ret));
+#endif
       toast_show("SD mount failed", TOAST_ERROR);
-      // Optionally: attempt init with known defaults here as a fallback?
       return ret;
   }
 
@@ -1608,7 +1619,7 @@ static void sd_card_auto_jit_end(sd_card_auto_jit_guard_t *guard) {
 }
 
 void sd_card_unmount_with_context(sd_unmount_context_t context) {
-#if defined(CONFIG_IS_S3TWATCH) || defined(CONFIG_IS_ATOMS3R)
+#if defined(CONFIG_IS_S3TWATCH) || defined(CONFIG_IS_ATOMS3R) || defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
   if (s_virtual_storage_mounted) {
     unmount_virtual_storage();
     sd_card_manager.is_initialized = false;
@@ -2332,7 +2343,7 @@ read_error:
 }
 
 void sd_card_print_config() {
-#if defined(CONFIG_IS_S3TWATCH) || defined(CONFIG_IS_ATOMS3R)
+#if defined(CONFIG_IS_S3TWATCH) || defined(CONFIG_IS_ATOMS3R) || defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
   if (s_virtual_storage_mounted) {
     printf("Storage Configuration: Virtual Flash Storage\n");
     printf("Mount Point: /mnt\n");
@@ -2363,7 +2374,7 @@ void sd_card_print_config() {
 }
 
 bool sd_card_is_virtual_storage() {
-#if defined(CONFIG_IS_S3TWATCH) || defined(CONFIG_IS_ATOMS3R)
+#if defined(CONFIG_IS_S3TWATCH) || defined(CONFIG_IS_ATOMS3R) || defined(CONFIG_SD_FALLBACK_VIRTUAL_STORAGE)
   return s_virtual_storage_mounted;
 #else
   return false;
