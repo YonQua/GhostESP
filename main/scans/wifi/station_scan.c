@@ -520,10 +520,17 @@ void wifi_stations_sniffer_callback(void *buf, wifi_promiscuous_pkt_type_t type)
     wifi_ap_record_t *scanned_aps = NULL;
     ap_scan_get_results(&ap_count, &scanned_aps);
 
-    // Check if we have scanned APs to compare against
-    if (scanned_aps == NULL || ap_count == 0) {
+    // Check if we have scanned APs to compare against. Data frames do not need
+    // the list (the header carries both the AP and the station), so only bail
+    // out early for management frames when the list is empty. The list is
+    // cleared by the scan teardown that runs right before scansta, which used
+    // to make every frame return here and the scan report zero stations.
+    if ((scanned_aps == NULL || ap_count == 0) && type != WIFI_PKT_DATA) {
         ESP_LOGW(TAG, "No scanned APs in callback");
         return;
+    }
+    if (ap_count == 0) {
+        scanned_aps = NULL;
     }
 
     if (buf == NULL) {

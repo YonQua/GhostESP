@@ -634,7 +634,6 @@ static esp_err_t mount_virtual_storage(void) {
         ESP_LOGI(TAG, "Virtual storage already mounted");
         return ESP_OK;
     }
-
     const esp_partition_t* storage_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "storage");
     if (!storage_partition) {
         ESP_LOGE(TAG, "Storage partition not found");
